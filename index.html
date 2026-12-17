@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ระบบฐานข้อมูลบุคคล (LIFF)</title>
+  <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; padding: 16px; background: #f4f6f8; color: #222; }
+    .card {
+      background: #fff;
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 16px;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
+    }
+    h3 { margin: 0 0 12px; font-size: 1.1rem; }
+    input[type="text"], textarea, input[type="file"] {
+      width: 100%;
+      padding: 10px;
+      margin-bottom: 10px;
+      border: 1px solid #d0d7de;
+      border-radius: 8px;
+      font-size: 0.95rem;
+    }
+    textarea { min-height: 90px; resize: vertical; }
+    button {
+      width: 100%;
+      padding: 10px 14px;
+      border: none;
+      border-radius: 8px;
+      background: #06c755;
+      color: #fff;
+      font-size: 0.95rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:disabled { background: #a0aec0; cursor: not-allowed; }
+    button.secondary { background: #2b6cb0; }
+    button.danger { background: #e53e3e; }
+    .btn-row { display: flex; gap: 8px; margin-top: 8px; }
+    .preview-img {
+      max-width: 100%;
+      max-height: 220px;
+      border-radius: 8px;
+      margin-bottom: 10px;
+      display: none;
+      object-fit: contain;
+      background: #f0f0f0;
+    }
+    .result-item, .user-item {
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 10px;
+      margin-top: 10px;
+    }
+    .result-item img {
+      max-width: 100%;
+      max-height: 220px;
+      border-radius: 6px;
+      display: block;
+      margin-bottom: 8px;
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      background: #e2e8f0;
+      color: #1a202c;
+    }
+    .badge.admin { background: #fed7d7; color: #9b2c2c; }
+    .badge.member { background: #c6f6d5; color: #22543d; }
+    .status-bar { font-size: 0.95rem; text-align: center; }
+    .hidden { display: none; }
+    hr { border: none; border-top: 1px solid #e2e8f0; margin: 16px 0; }
+  </style>
+</head>
+<body>
+  <!-- แถบสถานะผู้ใช้ -->
+  <div id="status" class="card status-bar">กำลังตรวจสอบสิทธิ์...</div>
+
+  <!-- โซนสำหรับ Member และ Admin: ค้นหาข้อมูล -->
+  <div id="search-section" class="card hidden">
+    <h3>ค้นหาข้อมูลบุคคล</h3>
+
+    <label>ค้นหาจากข้อความบางส่วน</label>
+    <input type="text" id="text-query" placeholder="พิมพ์ชื่อ ตำหนิ หรือคำสำคัญ..." />
+    <button id="btn-search-text" onclick="searchByText()">ค้นหาด้วยข้อความ</button>
+
+    <hr />
+
+    <label>ค้นหาจากภาพถ่ายที่ใกล้เคียง</label>
+    <!-- ไม่บังคับ capture เพื่อให้เลือกได้ทั้งถ่ายรูปใหม่และเลือกจากอัลบั้ม -->
+    <input type="file" id="search-image-input" accept="image/*" onchange="previewImage(this, 'search-preview')" />
+    <img id="search-preview" class="preview-img" alt="ตัวอย่างภาพค้นหา" />
+    <button id="btn-search-image" class="secondary" onclick="searchByImage()">ค้นหาด้วยภาพที่ใกล้เคียง</button>
+
+    <div id="search-results"></div>
+  </div>
+
+  <!-- โซนสำหรับ Admin เท่านั้น: บันทึกข้อมูล -->
+  <div id="admin-record-section" class="card hidden">
+    <h3>[Admin] บันทึกข้อมูลบุคคล</h3>
+    <textarea id="record-text" placeholder="กรอกรายละเอียดบุคคล เช่น ชื่อ-สกุล ตำหนิ หมายเหตุ..."></textarea>
+    <input type="file" id="record-image-input" accept="image/*" onchange="previewImage(this, 'record-preview')" />
+    <img id="record-preview" class="preview-img" alt="ตัวอย่างภาพที่ต้องการบันทึก" />
+    <button id="btn-create-record" onclick="createRecord()">บันทึกข้อมูล</button>
+  </div>
+
+  <!-- โซนสำหรับ Admin เท่านั้น: จัดการสิทธิ์สมาชิก -->
+  <div id="admin-users-section" class="card hidden">
+    <h3>[Admin] จัดการสิทธิ์สมาชิก</h3>
+    <button id="btn-load-users" class="secondary" onclick="loadUsers()">โหลด / รีเฟรชรายชื่อสมาชิก</button>
+    <div id="users-list"></div>
+  </div>
+
+  <script>
+    // ====== ตั้งค่าที่ต้องเปลี่ยน ======
+    const LIFF_ID = "U7c99ad201eee66f45f25c8ec60d8568e";
+    const API_BASE = "https://your-backend-domain.com/api";
+    // =================================
+
+    let idToken = "";
+
+    // สร้าง Header มาตรฐานสำหรับทุกคำขอ
+    function getAuthHeaders(isJson = false) {
+      const headers = { Authorization: `Bearer ${idToken}` };
+      if (isJson) headers["Content-Type"] = "application/json";
+      return headers;
+    }
+
+    // ย่อขนาดและบีบอัดรูปก่อนอัปโหลด (ด้านยาวสุดไม่เกิน 1024px)
+    function compressImage(file, maxSize = 1024, quality = 0.8) {
+      return new Promise((resolve) => {
+        const img = new Image();
+        const url = URL.createObjectURL(file);
+        img.onload = () => {
+          URL.revokeObjectURL(url);
+          let { width, height } = img;
+          if (width > maxSize || height > maxSize) {
+            if (width > height) {
+              height = Math.round((height * maxSize) / width);
+              width = maxSize;
+            } else {
+              width = Math.round((width * maxSize) / height);
+              height = maxSize;
+            }
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, width, height);
+          canvas.toBlob(
+            (blob) => {
+              resolve(blob ? new File([blob], file.name.replace(/\.\w+$/, ".jpg"), { type: "image/jpeg" }) : file);
+            },
+            "image/jpeg",
+            quality
+          );
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(url);
+          resolve(file);
+        };
+        img.src = url;
+      });
+    }
+
+    // แสดงรูปตัวอย่างก่อนอัปโหลด
+    function previewImage(input, previewId) {
+      const img = document.getElementById(previewId);
+      const file = input.files[0];
+      if (!file) {
+        img.style.display = "none";
+        img.src = "";
+        return;
+      }
+      img.src = URL.createObjectURL(file);
+      img.style.display = "block";
+    }
+
+    // ป้องกันปุ่มกดซ้ำระหว่างโหลด
+    function setLoading(buttonId, isLoading, loadingText, defaultText) {
+      const btn = document.getElementById(buttonId);
+      if (!btn) return;
+      btn.disabled = isLoading;
+      btn.textContent = isLoading ? loadingText : defaultText;
+    }
+
+    // เริ่มต้น LINE LIFF และตรวจสิทธิ์ผู้ใช้
+    async function initApp() {
+      const statusEl = document.getElementById("status");
+      try {
+        await liff.init({ liffId: LIFF_ID });
+
+        if (!liff.isLoggedIn()) {
+          liff.login();
+          return;
+        }
+
+        idToken = liff.getIDToken();
+        if (!idToken) {
+          statusEl.textContent = "ไม่พบ idToken กรุณาตรวจสอบว่าได้เปิด Scope 'openid' ใน LINE Developers Console";
+          return;
+        }
+
+        const res = await fetch(`${API_BASE}/auth/me`, {
+          method: "POST",
+          headers: getAuthHeaders(true),
+        });
+        const data = await res.json();
+
+        if (!res.ok) {
+          statusEl.textContent = data.message || "ไม่สามารถยืนยันตัวตนได้";
+          return;
+        }
+
+        if (data.role === "pending") {
+          statusEl.textContent = `สวัสดีคุณ ${data.displayName} — บัญชีของคุณกำลังรอ Admin อนุมัติสิทธิ์การเข้าใช้งาน`;
+          return;
+        }
+
+        if (data.role !== "admin" && data.role !== "member") {
+          statusEl.textContent = "บัญชีของคุณไม่มีสิทธิ์เข้าใช้งานระบบ";
+          return;
+        }
+
+        // แสดงสถานะผู้ใช้แบบปลอดภัย
+        statusEl.textContent = "";
+        const nameSpan = document.createElement("span");
+        nameSpan.textContent = `ยินดีต้อนรับ ${data.displayName} `;
+        const badge = document.createElement("span");
+        badge.className = `badge ${data.role}`;
+        badge.textContent = data.role === "admin" ? "Admin" : "Member";
+        statusEl.appendChild(nameSpan);
+        statusEl.appendChild(badge);
+
+        document.getElementById("search-section").classList.remove("hidden");
+
+        if (data.role === "admin") {
+          document.getElementById("admin-record-section").classList.remove("hidden");
+          document.getElementById("admin-users-section").classList.remove("hidden");
+          loadUsers();
+        }
+      } catch (err) {
+        console.error(err);
+        statusEl.textContent = "เกิดข้อผิดพลาดในการเริ่มต้น LIFF หรือเชื่อมต่อเซิร์ฟเวอร์";
+      }
+    }
+
+    // [Admin] บันทึกข้อมูลบุคคล
+    async function createRecord() {
+      const textEl = document.getElementById("record-text");
+      const fileEl = document.getElementById("record-image-input");
+      const text = textEl.value.trim();
+      const rawFile = fileEl.files[0];
+
+      if (!text || !rawFile) {
+        alert("กรุณากรอกข้อความและเลือกรูปภาพให้ครบถ้วน");
+        return;
+      }
+
+      setLoading("btn-create-record", true, "กำลังบีบอัดและบันทึก...", "บันทึกข้อมูล");
+      try {
+        const compressed = await compressImage(rawFile);
+        const formData = new FormData();
+        formData.append("textData", text);
+        formData.append("image", compressed);
+
+        const res = await fetch(`${API_BASE}/persons`, {
+          method: "POST",
+          headers: getAuthHeaders(false),
+          body: formData,
+        });
+        const result = await res.json();
+
+        if (!res.ok) {
+          alert(result.message || "บันทึกข้อมูลไม่สำเร็จ");
+          return;
+        }
+
+        alert(result.message || "บันทึกข้อมูลสำเร็จ");
+        textEl.value = "";
+        fileEl.value = "";
+        previewImage(fileEl, "record-preview");
+      } catch (err) {
+        console.error(err);
+        alert("เกิดข้อผิดพลาดในการเชื่อมต่อเซิร์ฟเวอร์");
+      } finally {
+        setLoading("btn-create-record", false, "", "บันทึกข้อมูล");
+      }
+    }
+
+    // [Member & Admin] ค้นหาด้วยข้อความบางส่วน
+    async function searchByText() {
+      const q = document.getElementById("text-query").value.trim();
+      if (!q) {
+        alert("กรุณาพิมพ์ข้อความที่ต้องการค้นหา");
+        return;
+      }
+
+      setLoading("btn-search-text", true, "กำลังค้นหา...", "ค้นหาด้วยข้อความ");
+      try {
+        const res = await fetch(`${API_BASE}/persons/search/text?q=${encodeURIComponent(q)}`, {
+          headers: getAuthHeaders(false),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          alert(data.message || "ค้นหาไม่สำเร็จ");
+          return;
+        }
+        renderResults(data);
+      } catch (err) {
+        console.error(err);
+        alert("เกิดข้อผิดพลาดในการค้นหา");
+      } finally {
+        setLoading("btn-search-text", false, "", "ค้นหาด้วยข้อความ");
+      }
+    }
+
+    // [Member & Admin] ค้นหาด้วยภาพที่ใกล้เคียง
+    async function searchByImage() {
+      const fileEl = document.getElementById("search-image-input");
+      const rawFile = fileEl.files[0];
+      if (!rawFile) {
+        alert("กรุณาเลือกรูปภาพหรือถ่ายภาพก่อนค้นหา");
+        return;
+      }
+
+      setLoading("btn-search-image", true, "กำลังวิเคราะห์ภาพ...", "ค้นหาด้วยภาพที่ใกล้เคียง");
+      try {
+        const compressed = await compressImage(rawFile);
+        const formData = new FormData();
+        formData.append("image", compressed);
+
+        const res = await fetch(`${API_BASE}/persons/search/image`, {
+          method: "POST",
+          headers: getAuthHeaders(false),
+          body: formData,
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          alert(data.message || "ค้นหาด้วยภาพไม่สำเร็จ");
+          return;
+        }
+        renderResults(data);
+      } catch (err) {
+        console.error(err);
+        alert("เกิดข้อผิดพลาดในการค้นหาด้วยภาพ");
+      } finally {
+        setLoading("btn-search-image", false, "", "ค้นหาด้วยภาพที่ใกล้เคียง");
+      }
+    }
+
+    // แสดงผลลัพธ์การค้นหาแบบป้องกัน XSS (ไม่ต่อ HTML ดิบจากข้อความผู้ใช้)
+    function renderResults(items) {
+      const container = document.getElementById("search-results");
+      container.innerHTML = "";
+
+      if (!Array.isArray(items) || items.length === 0) {
+        const p = document.createElement("p");
+        p.textContent = "ไม่พบข้อมูลที่ตรงกัน";
+        container.appendChild(p);
+        return;
+      }
+
+      items.forEach((item) => {
+        const card = document.createElement("div");
+        card.className = "result-item";
+
+        if (item.imageUrl) {
+          const img = document.createElement("img");
+          img.src = item.imageUrl;
+          img.alt = "ภาพบุคคล";
+          card.appendChild(img);
+        }
+
+        const textDiv = document.createElement("div");
+        textDiv.textContent = item.textData || "-";
+        card.appendChild(textDiv);
+
+        if (typeof item.similarity === "number") {
+          const sim = document.createElement("small");
+          sim.textContent = `ความใกล้เคียง: ${(item.similarity * 100).toFixed(1)}%`;
+          card.appendChild(sim);
+        }
+
+        container.appendChild(card);
+      });
+    }
+
+    // [Admin] ดึงรายชื่อสมาชิกและผู้รออนุมัติ
+    async function loadUsers() {
+      const container = document.getElementById("users-list");
+      setLoading("btn-load-users", true, "กำลังโหลด...", "โหลด / รีเฟรชรายชื่อสมาชิก");
+      try {
+        const res = await fetch(`${API_BASE}/admin/users`, {
+          headers: getAuthHeaders(false),
+        });
+        const users = await res.json();
+        container.innerHTML = "";
+
+        if (!res.ok) {
+          container.textContent = users.message || "ไม่สามารถโหลดรายชื่อได้";
+          return;
+        }
+        if (!Array.isArray(users) || users.length === 0) {
+          container.textContent = "ยังไม่มีรายชื่อผู้ใช้";
+          return;
+        }
+
+        users.forEach((user) => {
+          const row = document.createElement("div");
+          row.className = "user-item";
+
+          const info = document.createElement("div");
+          info.textContent = `${user.displayName} (${user.role})`;
+          row.appendChild(info);
+
+          if (user.role !== "admin") {
+            const btnRow = document.createElement("div");
+            btnRow.className = "btn-row";
+
+            if (user.role !== "member") {
+              const approveBtn = document.createElement("button");
+              approveBtn.textContent = "อนุมัติเป็น Member";
+              approveBtn.onclick = () => updateUserRole(user.lineUserId, "member");
+              btnRow.appendChild(approveBtn);
+            }
+
+            if (user.role !== "banned") {
+              const banBtn = document.createElement("button");
+              banBtn.className = "danger";
+              banBtn.textContent = "ระงับสิทธิ์";
+              banBtn.onclick = () => updateUserRole(user.lineUserId, "banned");
+              btnRow.appendChild(banBtn);
+            }
+
+            row.appendChild(btnRow);
+          }
+
+          container.appendChild(row);
+        });
+      } catch (err) {
+        console.error(err);
+        container.textContent = "เกิดข้อผิดพลาดในการโหลดรายชื่อ";
+      } finally {
+        setLoading("btn-load-users", false, "", "โหลด / รีเฟรชรายชื่อสมาชิก");
+      }
+    }
+
+    // [Admin] เปลี่ยนสิทธิ์ผู้ใช้
+    async function updateUserRole(lineUserId, newRole) {
+      try {
+        const res = await fetch(`${API_BASE}/admin/users/${encodeURIComponent(lineUserId)}/role`, {
+          method: "PATCH",
+          headers: getAuthHeaders(true),
+          body: JSON.stringify({ role: newRole }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          alert(data.message || "อัปเดตสิทธิ์ไม่สำเร็จ");
+          return;
+        }
+        loadUsers();
+      } catch (err) {
+        console.error(err);
+        alert("เกิดข้อผิดพลาดในการอัปเดตสิทธิ์");
+      }
+    }
+
+    initApp();
+  </script>
+</body>
+</html>
